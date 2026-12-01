@@ -74,7 +74,7 @@ integration or restoring the Terra repository configuration.
 
 ## rbw authentication
 
-The CLI Brewfile includes `rbw`, the unofficial Bitwarden CLI. Authentication
+The shared CLI Brewfile includes `rbw`, the unofficial Bitwarden CLI. Authentication
 is configured locally after installation; never put vault
 credentials in this repo. For the official US Bitwarden cloud, leave server
 URLs unset to use the correct built-in defaults. After setting your email,

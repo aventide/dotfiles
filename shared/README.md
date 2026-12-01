@@ -7,9 +7,9 @@ from the repository root.
 ## CLI packages
 
 `shared/packages/Brewfile` contains git, GitHub CLI (`gh`), zsh, zellij,
-zoxide, fzf, ripgrep, fd, jq, yazi, Neovim (`nvim`), FFmpeg, Codex CLI (the
-`codex` cask), and Claude Code (the `claude-code@latest` cask). Both platform
-Brewfiles include this list.
+zoxide, fzf, ripgrep, fd, jq, yazi, Neovim (`nvim`), FFmpeg, `rbw` (the
+unofficial Bitwarden CLI), Codex CLI (the `codex` cask), and Claude Code (the
+`claude-code@latest` cask). Both platform Brewfiles include this list.
 To install only the shared tools, with Homebrew already installed:
 
 ```sh
@@ -69,6 +69,43 @@ before committing, and keep machine-specific choices out of the repo. It
 applies to every project on the machine; a repository's
 `.claude/settings.json` can still override it. Start a new Claude Code session
 to pick it up.
+
+## Install the TickTick MCP server
+
+`shared/scripts/ticktick-mcp.sh` starts a pinned version of the community
+[TickTick MCP server](https://github.com/alexarevalo9/ticktick-mcp-server)
+for Claude Code. It reads credentials from Bitwarden through `rbw` each time it
+starts, so no TickTick secrets live in this repo or in `~/.claude.json`. It
+needs Node.js (`npx`) and a logged-in `rbw` (see the
+[Bazzite rbw notes](../bazzite/README.md#rbw-authentication); registration and
+login work the same way on macOS).
+
+One-time, for all machines:
+
+1. Register an app at <https://developer.ticktick.com/manage> with redirect URL
+   `http://localhost:8000/callback`.
+2. In a terminal, export `TICKTICK_CLIENT_ID` and `TICKTICK_CLIENT_SECRET`, then
+   run `npx @alexarevalo.ai/mcp-server-ticktick@1.2.0 ticktick-auth` and log in.
+3. In Bitwarden, create a login item named `TickTick API`: username = Client
+   ID, password = Client Secret, and a hidden custom field `access_token` =
+   the token from step 2.
+
+On each machine, from the repository root:
+
+```sh
+claude mcp add ticktick --scope user -- "$PWD/shared/scripts/ticktick-mcp.sh"
+```
+
+The server can only start while `rbw` is unlocked. On macOS, run
+`rbw config set pinentry pinentry-mac` so a locked vault prompts with a
+password dialog instead of failing; on Bazzite, choose a graphical pinentry.
+If the server shows as failed in `/mcp`, run `rbw unlock` and reconnect.
+Raising `rbw config set lock_timeout` reduces prompts.
+
+The access token expires every 180 days. Repeat step 2, update the
+`access_token` field in Bitwarden, and run `rbw sync`; every machine picks it
+up on the next start. To upgrade the server, change the pinned version in the
+script after reviewing the release.
 
 ## Install global agent instructions
 

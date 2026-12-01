@@ -1,6 +1,6 @@
 eval File.read(File.expand_path("../../shared/packages/Brewfile", __dir__))
 
-# Bazzite-only user-space CLI tools.
-brew "rbw"
-
 # Ghostty and keyd require separate Linux installation steps, not macOS casks.
+
+# Node.js (npx) for the TickTick MCP launcher; macOS uses nvm instead.
+brew "node"

@@ -20,6 +20,7 @@ dotfiles/
 │   ├── packages/Brewfile
 │   ├── agents/AGENTS.md
 │   ├── claude/settings.json
+│   ├── scripts/ticktick-mcp.sh
 │   ├── zsh/
 │   │   ├── .zshrc
 │   │   └── themes/SPQR.zsh-theme
