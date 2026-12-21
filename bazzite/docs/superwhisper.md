@@ -6,6 +6,11 @@ Superwhisper's cloud once setup finishes. Superwhisper is not an RPM, Flatpak,
 or Homebrew package, so it is not in a package list; this guide is the step
 that installs it.
 
+Last verified 2026-12-20 with Superwhisper 1.5.0 on Bazzite 45, GNOME 51.1.
+Superwhisper for Linux launched in November 2026 and changes quickly; see
+[Keeping this current](../../README.md#keeping-this-current) before relying
+on an older verification.
+
 ## Install and configure
 
 Run from a logged-in Bazzite GNOME Wayland session, not through sudo:
