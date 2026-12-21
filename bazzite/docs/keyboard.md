@@ -182,9 +182,11 @@ that individual clients may handle zero differently.
 
 GNOME selects the dconf backend explicitly, including from AppImage terminals,
 uses the keyboard `gsettings` schema, and prints previous values before
-applying changes. To restore those values, use `gsettings set` with the printed
-values and `GSETTINGS_BACKEND=dconf`; `gsettings reset` restores schema defaults
-instead of your old values.
+applying changes. To restore those values, use
+`GSETTINGS_BACKEND=dconf /usr/bin/gsettings set` with the printed values;
+`gsettings reset` restores schema defaults instead of your old values. Both
+keyboard scripts call `/usr/bin/gsettings` because Homebrew's `gsettings`,
+when first on PATH, has no dconf module and silently changes nothing.
 KDE uses `kwriteconfig6` to update only the repeat keys in the `[Keyboard]`
 group of `kcminputrc`, preserving other settings. Existing configuration is
 backed up to `kcminputrc.before-dotfiles-keyboard`; subsequent runs refuse to

@@ -4,6 +4,9 @@ set -euo pipefail
 # AppImage terminals can export GSETTINGS_BACKEND=keyfile. GNOME's shortcut
 # handler uses dconf, so always read and write the actual desktop settings.
 export GSETTINGS_BACKEND=dconf
+# Homebrew's gsettings can come first on PATH; it has no dconf module and
+# silently reads and writes an in-memory store. Always use the system one.
+gsettings() { /usr/bin/gsettings "$@"; }
 
 case "${1:-}" in
     "") check_only=false ;;
@@ -113,7 +116,7 @@ done < "$ghostty_source"
 
 # Register the launcher in GNOME as a user shortcut. keyd leaves Super+T
 # intact; GNOME is the correct layer for launching a GUI application.
-if command -v gsettings >/dev/null 2>&1 && {
+if [[ -x /usr/bin/gsettings ]] && {
     [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* ]] ||
     [[ "${DESKTOP_SESSION:-}" == gnome* ]];
 }; then

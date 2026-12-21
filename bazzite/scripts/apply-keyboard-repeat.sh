@@ -20,7 +20,10 @@ case ":${XDG_CURRENT_DESKTOP:-}:" in
     *:GNOME:*|*:gnome:*)
         # AppImage terminals may select keyfile; GNOME uses the dconf backend.
         export GSETTINGS_BACKEND=dconf
-        command -v gsettings >/dev/null 2>&1 || fail 'gsettings is required.'
+        # Homebrew's gsettings can come first on PATH; it has no dconf module
+        # and silently uses an in-memory store. Always use the system one.
+        [ -x /usr/bin/gsettings ] || fail '/usr/bin/gsettings is required.'
+        gsettings() { /usr/bin/gsettings "$@"; }
         schema=org.gnome.desktop.peripherals.keyboard
         # Check every setting before modifying any of them.
         for key in repeat delay repeat-interval; do
