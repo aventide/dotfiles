@@ -15,6 +15,8 @@ Homebrew must already be installed. Cloning the repo does not apply settings.
 ```text
 dotfiles/
 ├── README.md
+├── AGENTS.md
+├── CLAUDE.md
 ├── shared/
 │   ├── README.md
 │   ├── packages/Brewfile
@@ -71,3 +73,20 @@ overrides local, such as `~/.zshrc.local`; never commit credentials, private
 keys, vault data, caches, session state, or config backups. Package manifests
 and config files are applied separately; the directory layout does not merge
 or install them automatically.
+
+## Keeping this current
+
+The scripts and guides record what worked when they were last applied; the
+software they install keeps changing. Whoever sets up a machine from this
+repo, a person or an agent, should treat them as a starting point rather
+than as guaranteed current:
+
+1. Run the script's `--check` mode first, where it has one, and read its guide.
+2. Compare the installers, package names, settings, and URLs it relies on
+   against the vendor's current documentation and the machine's actual
+   versions.
+3. If something has changed, update the script and its guide together, in
+   the same commit, and note the versions you verified against in the guide.
+   Don't silently work around a stale step.
+4. Ask before anything that uses sudo, layers packages, or changes the system
+   beyond what a `--check` described.
