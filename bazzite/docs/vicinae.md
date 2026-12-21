@@ -25,11 +25,14 @@ PyGObject (`Gio`), curl, jq, fontconfig, desktop-file utilities, and a running
 systemd user session are prerequisites. The Bazzite image and CLI Brewfile
 provide these on the tested system; `--check` reports missing prerequisites.
 
-The tracked `bazzite/config/vicinae/settings.json` contains only the font
-preference: Adwaita Sans at 11 points, matching the original GNOME interface.
-It is a fixed preference, not a font downloaded by this script. Adjust this
-fragment if you want a different font on a future image. Existing theme,
-extension preferences, and other settings are retained. The helper accepts
+The tracked `bazzite/config/vicinae/settings.json` sets Adwaita Sans at
+11 points and three Raycast shortcuts. On the remapped Keychron, press
+Command+K for Actions, Command+C for Copy, and Command+period for Pin.
+Vicinae displays Ctrl because keyd translates physical Command to Control.
+These settings were verified against Vicinae 0.29.1 on GNOME 51.2.
+
+Setup preserves other keybindings, themes and extension preferences.
+The helper accepts
 JSONC comments and trailing commas, backs up existing settings once, and
 writes valid JSON; original comments/formatting remain in the backup.
 
@@ -77,8 +80,8 @@ systemctl --user status vicinae.service
 ```
 
 Press physical Command+Space on the remapped Keychron: Vicinae should open
-and a second press should close it. Confirm the Adwaita Sans font, existing
-theme, and existing shortcuts. After logout/login, check:
+and a second press should close it. With a result selected, press Command+K
+to open the action panel. Confirm the font, theme and other shortcuts. After logout/login, check:
 
 ```sh
 gnome-extensions info vicinae@dagimg-dot

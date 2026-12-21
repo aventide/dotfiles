@@ -79,7 +79,8 @@ class IntegrationTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
         self.source = self.home / "preferences.json"
-        self.source.write_text('{"font":{"normal":{"family":"Adwaita Sans","size":11}}}')
+        tracked = Path(__file__).resolve().parents[2] / "config/vicinae/settings.json"
+        self.source.write_text(tracked.read_text())
         self.config = self.home / ".config/vicinae/settings.json"
         self.config.parent.mkdir(parents=True)
         self.config.write_text('// existing\n{"theme":{"dark":{"name":"mine"}}, "font":{"rendering":"qt"},}')
@@ -136,8 +137,16 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(self.queries, [])
 
     def test_setup_preserves_settings_and_is_repeatable(self):
+        existing = module.read_jsonc(self.original)
+        existing["keybinds"] = {"toggle-action-panel": "control+B", "action.new": "alt+N"}
+        self.original = json.dumps(existing)
+        self.config.write_text(self.original)
         self.run_setup()
         value = json.loads(self.config.read_text())
+        self.assertEqual(value["keybinds"], {
+            "toggle-action-panel": "control+K", "action.copy": "control+C",
+            "action.pin": "control+.", "action.new": "alt+N",
+        })
         self.assertEqual(value["theme"]["dark"]["name"], "mine")
         self.assertEqual(value["font"]["rendering"], "qt")
         self.assertEqual(value["font"]["normal"], {"family": "Adwaita Sans", "size": 11})

@@ -4,5 +4,10 @@
       "family": "Adwaita Sans",
       "size": 11
     }
+  },
+  "keybinds": {
+    "toggle-action-panel": "control+K",
+    "action.copy": "control+C",
+    "action.pin": "control+."
   }
 }

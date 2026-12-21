@@ -185,6 +185,8 @@ def main():
         if path.is_symlink():
             raise ValueError(f"Refusing to overwrite a symlink: {path}")
     print(f"Vicinae: {binary}; font: Adwaita Sans 11; shortcut: <Control>space")
+    for action, binding in preferences.get("keybinds", {}).items():
+        print(f"  {action}: {binding}")
     if args.check:
         print("Preferences parse successfully; unrelated settings and shortcuts will be retained.")
         return
