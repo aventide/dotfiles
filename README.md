@@ -33,17 +33,21 @@ dotfiles/
 │   ├── config/
 │   │   ├── ghostty/config
 │   │   ├── keyd/keychron-link.conf
+│   │   ├── superwhisper/sw-dictate
+│   │   ├── udev/50-keychron.rules
 │   │   └── vicinae/settings.json
 │   ├── scripts/
 │   │   ├── install-apps.sh
 │   │   ├── apply-keyboard-remap.sh
 │   │   ├── apply-keyboard-repeat.sh
 │   │   ├── setup-vicinae.sh
+│   │   ├── setup-superwhisper.sh
 │   │   ├── lib/vicinae-settings.py
 │   │   └── tests/test_vicinae_settings.py
 │   └── docs/
 │       ├── ghostty.md
 │       ├── keyboard.md
+│       ├── superwhisper.md
 │       └── vicinae.md
 └── macos/
     ├── README.md

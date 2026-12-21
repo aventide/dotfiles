@@ -17,6 +17,9 @@ desktop user. Individual installers request sudo when required.
 6. [Configure Vicinae](docs/vicinae.md) after verifying the keyboard remap,
    so its Ctrl+Space shortcut corresponds to physical Command+Space.
 7. Optionally [authenticate rbw](#rbw-authentication) for your own vault.
+8. Optionally [set up Superwhisper](docs/superwhisper.md) for local
+   dictation, with a [dictation key](docs/keyboard.md#dictation-key-on-a-keychron)
+   on the Keychron.
 
 Vicinae setup supports GNOME on Wayland. Keyboard repeat supports GNOME and
 KDE Plasma 6 on Wayland; the keyboard guide explains the remapping scope.
@@ -95,6 +98,7 @@ a graphical pinentry locally rather than the terminal-based default.
 | `apply-keyboard-remap.sh` | Apply keyd, Ghostty bindings, and the GNOME fullscreen shortcut | `--check` |
 | `apply-keyboard-repeat.sh` | Apply the held-key repeat settings | None; applies immediately |
 | `setup-vicinae.sh` | Apply Vicinae preferences and desktop integration | `--check` |
+| `setup-superwhisper.sh` | Install Superwhisper for local dictation; `--key` binds a key | `--check` |
 
 Scripts resolve their config and package files relative to their own location.
 The Python helper in `scripts/lib/` is called by Vicinae setup.
@@ -114,6 +118,7 @@ Shell syntax can also be checked without applying settings:
 bash -n bazzite/scripts/install-apps.sh
 bash -n bazzite/scripts/apply-keyboard-remap.sh
 bash -n bazzite/scripts/setup-vicinae.sh
+bash -n bazzite/scripts/setup-superwhisper.sh
 sh -n bazzite/scripts/apply-keyboard-repeat.sh
 ```
 

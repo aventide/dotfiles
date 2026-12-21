@@ -125,6 +125,45 @@ longer wanted. Restoring the main Ghostty config leaves the local
 `config.ghostty` command override in place; remove its `command` line separately
 if you also want to stop launching Zellij. Restart Ghostty after editing.
 
+## Dictation key on a Keychron
+
+The K1 Max's mic key (labelled Siri in Keychron Launcher) sends Command+Space
+in Mac mode, which keyd turns into Ctrl+Space: Vicinae's shortcut, toggling it
+open and closed as the key repeats. Reprogramming the key itself to F19 frees
+it for [Superwhisper dictation](superwhisper.md#dictation-key). The change is
+stored on the keyboard, so another machine needs nothing for the same
+keyboard; only a different keyboard or a firmware reset does.
+
+Keychron Launcher runs in a Chromium browser such as Helium over WebHID.
+Linux gives only root access to a keyboard's hidraw devices, so first let the
+logged-in user reach Keychron keyboards (vendor ID `3434`):
+
+```sh
+sudo install -m 0644 bazzite/config/udev/50-keychron.rules /etc/udev/rules.d/
+sudo udevadm control --reload
+sudo udevadm trigger --subsystem-match=hidraw
+```
+
+Then connect the keyboard with a USB cable in wired mode. The remap was done
+over the cable; Launcher may not reach the keymap through the Keychron Link
+receiver.
+
+1. Open [Keychron Launcher](https://launcher.keychron.com) and connect the
+   keyboard.
+2. In Keymap, select Layer 0, the Mac base layer.
+3. Click the mic (Siri) key. Do not use its Remap dialog: it records the next
+   physical key press, and the keyboard has no F19.
+4. Type `F19` in the key panel's Search box and click F19.
+
+The keyd profile matches the Keychron Link ID only, so while wired, Command is
+Super rather than Control. Switch back to the receiver afterwards.
+
+To verify, press the key in a focused window that reports keys: it should send
+`F19` with no modifiers. To undo, set the key back in Launcher; its Reset
+restores the whole keymap to defaults. Remove
+`/etc/udev/rules.d/50-keychron.rules` if Launcher is no longer needed, then
+reload udev as above.
+
 ## Key repeat (Wayland only)
 
 Run explicitly from a terminal in your desktop session, as your regular user.

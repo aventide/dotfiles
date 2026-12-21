@@ -1,0 +1,5 @@
+#!/bin/sh
+# Start or stop a Superwhisper dictation. setup-superwhisper.sh --key binds a
+# GNOME custom shortcut to this launcher rather than to `superwhisper record`
+# directly, so the shortcut is plainly ours and separate from Superwhisper's own.
+exec "$HOME/.local/bin/superwhisper" record
