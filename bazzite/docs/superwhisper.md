@@ -6,7 +6,8 @@ Superwhisper's cloud once setup finishes. Superwhisper is not an RPM, Flatpak,
 or Homebrew package, so it is not in a package list; this guide is the step
 that installs it.
 
-Last verified 2026-12-20 with Superwhisper 1.5.0 on Bazzite 45, GNOME 51.1.
+Last verified 2026-12-22 with Superwhisper 1.5.0 on Bazzite 45, GNOME 51.2,
+PipeWire 1.6.12, WirePlumber 0.5.18.
 Superwhisper for Linux launched in November 2026 and changes quickly; see
 [Keeping this current](../../README.md#keeping-this-current) before relying
 on an older verification.
@@ -20,6 +21,8 @@ bash bazzite/scripts/setup-superwhisper.sh --check
 bash bazzite/scripts/setup-superwhisper.sh
 # Or also bind a dictation key; see "Dictation key" below:
 bash bazzite/scripts/setup-superwhisper.sh --key F19
+# Or silence other apps' microphones while dictating; see "Mic privacy" below:
+bash bazzite/scripts/setup-superwhisper.sh --mic-privacy
 ```
 
 `--check` reports the installed version, processing mode, and model state
@@ -81,6 +84,89 @@ keys), so a shortcut on the plain F-key never fires; the script rejects
 them. F19 and F24 arrive as themselves. To put F19 on a programmable
 keyboard, see [Dictation key on a Keychron](keyboard.md#dictation-key-on-a-keychron).
 
+## Mic privacy
+
+`--mic-privacy` lets you dictate during a call without the call hearing it.
+It installs `~/.local/bin/sw-mic-privacy` and a user service that, while
+Superwhisper is recording, silences every other app's microphone stream and
+restores it when recording stops, before the text is delivered. It covers
+every way of starting a dictation and needs no per-app setup. It combines
+with `--key` and `--check`, and is safe to rerun; setup without it neither
+installs nor removes it.
+
+> [!WARNING]
+> The service reacts to a dictation starting, so other apps still get the
+> first 30-60 ms, enough for the start of a syllable. Pause briefly after
+> starting. Discord's mute icon does not change, and proves nothing either
+> way. Recordings you mean to make in other apps are silenced too.
+
+How it works:
+
+- State comes from `superwhisper status --bar --follow`, not from whether
+  Superwhisper's microphone is open. If that connection is lost or says
+  something unknown, streams stay silenced until the state is known again or
+  the Superwhisper process is confirmed gone.
+- `pw-dump --monitor` lists streams, native PipeWire and PulseAudio alike.
+  Superwhisper's own is recognized by its process ancestry, never by name
+  alone. A stream that resembles it but cannot be verified is left alone,
+  with a warning in the journal.
+- Streams are silenced with PipeWire's `softMute`, not
+  `pactl set-source-output-mute`. WirePlumber saves the ordinary mute per
+  application name and applies it to later streams: an app that closed its
+  stream mid-dictation would come back muted, and muting any `pw-record`
+  client also muted Superwhisper, which records through `pw-record`.
+- Streams you muted yourself are never written to. PipeWire obeys the last
+  volume or mute change, so the helper silences a stream again after any
+  change to it; each change can leak about 20 ms.
+- Stream serial numbers, and nothing else, are kept in
+  `$XDG_RUNTIME_DIR/sw-mic-privacy/` so that a restarted helper can restore
+  them. Stopping the service restores streams at once, even mid-dictation.
+
+Coverage:
+
+| Source of audio in the other app | Silenced |
+| --- | --- |
+| Microphone, through PipeWire or PulseAudio, including Flatpaks | Yes |
+| Virtual microphone, such as noise suppression | Yes, in the app using it |
+| Hardware loopback inputs, such as the EVO4's | Yes; they can carry the mic |
+| Speaker monitor, or another app's output (screen share audio) | No |
+| Microphone played back through speakers, then captured as a monitor | No |
+| JACK clients, or programs opening the ALSA device directly | No |
+
+Verified with synthetic audio and disposable native and PulseAudio
+recorders: silence during dictation, 30-60 ms at the start (measured to the
+nearest 10 ms), silence for a stream opened mid-dictation, an unaffected
+monitor recorder, ten rapid repeats, cancellation, a killed helper, and a
+service stop. Starting through `sw-dictate` was checked by stream state only.
+Not yet checked: a real Discord call, a browser or OBS, the native shortcut
+and Superwhisper's own window, unplugging a microphone, and restarting
+PipeWire. To check an app, join a private test call from a second device, or
+use the app's own mic test, and dictate.
+
+Silencing streams in `sw-dictate` before it starts Superwhisper could remove
+the leak at the start, but only for that key, not for the native shortcut or
+the window. It is not done.
+
+```sh
+systemctl --user status sw-mic-privacy.service
+journalctl --user -u sw-mic-privacy.service
+```
+
+If an app stays silent after dictation, restart its call or recording, or
+clear every stream by hand:
+
+```sh
+~/.local/bin/sw-mic-privacy --restore
+```
+
+To turn it off, and to remove it:
+
+```sh
+systemctl --user disable --now sw-mic-privacy.service
+rm ~/.local/bin/sw-mic-privacy ~/.config/systemd/user/sw-mic-privacy.service
+systemctl --user daemon-reload
+```
+
 ## Verify
 
 ```sh
@@ -106,7 +192,8 @@ dconf dump /org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/ | g
 This removes the application but keeps preferences, history, and models. Delete `~/.local/share/superwhisper` and
 `~/.config/superwhisper` to remove those as well. Remove the
 `Superwhisper dictation` shortcut in GNOME Keyboard settings and delete
-`~/.local/bin/sw-dictate`. Disable the extension with
+`~/.local/bin/sw-dictate`. Turn off [mic privacy](#mic-privacy) if it was
+installed. Disable the extension with
 `gnome-extensions disable superwhisper@superwhisper.com` if it remains.
 
 Return to the [Bazzite setup guide](../README.md).

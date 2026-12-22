@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Superwhisper dictation for Bazzite GNOME, processed locally (Offline mode).
-# Optionally binds a dictation key through a GNOME custom shortcut.
+# Optionally binds a dictation key through a GNOME custom shortcut, and silences
+# other apps' microphones while dictating.
 set -euo pipefail
 # AppImage terminals can export GSETTINGS_BACKEND=keyfile; GNOME reads dconf.
 # Homebrew's gsettings has no dconf module and silently falls back to memory,
@@ -8,12 +9,14 @@ set -euo pipefail
 # installer writes GNOME settings with both, so it inherits these too.
 export GSETTINGS_BACKEND=dconf
 export PATH="/usr/bin:$PATH"
-usage='Usage: bash bazzite/scripts/setup-superwhisper.sh [--check] [--key KEY]'
+usage='Usage: bash bazzite/scripts/setup-superwhisper.sh [--check] [--key KEY] [--mic-privacy]'
 check_only=false
+mic_privacy=false
 key=
 while (($#)); do
     case $1 in
         --check) check_only=true ;;
+        --mic-privacy) mic_privacy=true ;;
         --key) [[ $# -ge 2 && -n $2 ]] || { echo "$usage" >&2; exit 1; }; key=$2; shift ;;
         *) echo "$usage" >&2; exit 1 ;;
     esac
@@ -37,11 +40,20 @@ if [[ -n $key ]]; then
         F1[3-8]|F2[0-3]) echo "$key arrives as a media key in GNOME's keymap; use F19 or F24." >&2; exit 1 ;;
     esac
 fi
+if "$mic_privacy"; then
+    for tool in /usr/bin/pw-dump /usr/bin/pw-cli; do
+        [[ -x $tool ]] || { echo "Missing prerequisite: $tool" >&2; exit 1; }
+    done
+fi
 script_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bazzite_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
 sw=$HOME/.local/bin/superwhisper
 launcher=$HOME/.local/bin/sw-dictate
 launcher_source=$bazzite_dir/config/superwhisper/sw-dictate
+privacy_name=sw-mic-privacy
+privacy_helper=$HOME/.local/bin/$privacy_name
+privacy_unit=$HOME/.config/systemd/user/$privacy_name.service
+privacy_source=$bazzite_dir/config/superwhisper/$privacy_name
 media=org.gnome.settings-daemon.plugins.media-keys
 custom_root=/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings
 extension=superwhisper@superwhisper.com
@@ -90,6 +102,14 @@ if "$check_only"; then
     fi
     echo "Would download Offline models (${models[*]}, about 2.1 GB), select Offline, and turn off error reporting and audio saving."
     [[ -z $key ]] || echo "Would bind $key to $launcher at $shortcut_path."
+    if "$mic_privacy"; then
+        if cmp -s "$privacy_source" "$privacy_helper" && cmp -s "$privacy_source.service" "$privacy_unit"; then
+            echo "Mic privacy: installed and current; service is $(systemctl --user is-enabled "$privacy_name" 2>/dev/null || true), $(systemctl --user is-active "$privacy_name" 2>/dev/null || true)."
+        else
+            echo "Would install $privacy_helper and $privacy_unit."
+        fi
+        echo "Would enable and start $privacy_name.service."
+    fi
     echo 'Check only: no installs, downloads, settings changes, or sudo.'
     exit 0
 fi
@@ -154,6 +174,21 @@ if [[ -n $key ]]; then
     paths=$(gsettings get "$media" custom-keybindings)
     strv "$paths" | grep -qxF "$shortcut_path" || gsettings set "$media" custom-keybindings "$(strv_append "$paths" "$shortcut_path")"
     echo "$key starts and stops dictation."
+fi
+
+if "$mic_privacy"; then
+    changed=false
+    cmp -s "$privacy_source" "$privacy_helper" && cmp -s "$privacy_source.service" "$privacy_unit" || changed=true
+    install -D -m 0755 "$privacy_source" "$privacy_helper"
+    install -D -m 0644 "$privacy_source.service" "$privacy_unit"
+    systemctl --user daemon-reload
+    systemctl --user enable "$privacy_name.service"
+    if "$changed"; then
+        systemctl --user restart "$privacy_name.service"
+    else
+        systemctl --user start "$privacy_name.service"
+    fi
+    echo "Other apps' microphones are silenced while Superwhisper records."
 fi
 
 # The installer enables its Shell extension (recording pill, top-bar menu);

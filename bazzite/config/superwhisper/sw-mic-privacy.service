@@ -1,0 +1,19 @@
+[Unit]
+Description=Silence other apps' microphones during Superwhisper dictation
+After=graphical-session.target pipewire.service wireplumber.service
+PartOf=graphical-session.target
+# Always come back: a crash mid-dictation leaves streams for the next run to restore.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/sw-mic-privacy
+Restart=always
+RestartSec=1
+# The helper ends its own children; signalling them too would race its restore.
+KillMode=mixed
+TimeoutStopSec=15
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target

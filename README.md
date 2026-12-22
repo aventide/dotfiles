@@ -35,7 +35,10 @@ dotfiles/
 │   ├── config/
 │   │   ├── ghostty/config
 │   │   ├── keyd/keychron-link.conf
-│   │   ├── superwhisper/sw-dictate
+│   │   ├── superwhisper/
+│   │   │   ├── sw-dictate
+│   │   │   ├── sw-mic-privacy
+│   │   │   └── sw-mic-privacy.service
 │   │   ├── udev/50-keychron.rules
 │   │   └── vicinae/settings.json
 │   ├── scripts/
@@ -45,7 +48,9 @@ dotfiles/
 │   │   ├── setup-vicinae.sh
 │   │   ├── setup-superwhisper.sh
 │   │   ├── lib/vicinae-settings.py
-│   │   └── tests/test_vicinae_settings.py
+│   │   └── tests/
+│   │       ├── test_sw_mic_privacy.py
+│   │       └── test_vicinae_settings.py
 │   └── docs/
 │       ├── ghostty.md
 │       ├── keyboard.md

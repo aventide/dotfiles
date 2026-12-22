@@ -1,0 +1,521 @@
+#!/usr/bin/python3
+"""Silence other apps' microphone streams while Superwhisper is dictating.
+
+Follows Superwhisper's recording state and PipeWire's object graph, and sets
+`softMute` on every microphone capture stream that is not Superwhisper's own.
+softMute is separate from the ordinary mute: WirePlumber saves the ordinary
+one per application name and applies it to that application's next stream,
+which would outlive a dictation and also mute Superwhisper's own recorder.
+
+PipeWire obeys whichever volume property was written last, so changing a
+stream's volume or mute makes it audible again while softMute still reads true.
+Silence is therefore re-asserted after every change. Clearing softMute would
+likewise open a stream the user has muted, so those are never written to.
+
+Usage: sw-mic-privacy            run (normally from the systemd user service)
+       sw-mic-privacy --restore  clear softMute on all capture streams and exit
+"""
+import json
+import os
+import selectors
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CAPTURE = "Stream/Input/Audio"
+APP_ROOT = os.path.realpath(os.path.expanduser("~/.local/share/superwhisper/app"))
+SUPERWHISPER = os.path.expanduser("~/.local/bin/superwhisper")
+CONFIRM_SECONDS = 1.0
+REASSERT_SECONDS = 1.0
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+# --- Process identity -------------------------------------------------------
+
+def is_superwhisper_exe(pid):
+    try:
+        exe = os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
+    except OSError:
+        return False
+    return exe.startswith(APP_ROOT + "/") and os.path.basename(exe) == "superwhisper"
+
+
+def belongs_to_superwhisper(pid):
+    """Whether pid is the Superwhisper app or one of its descendants."""
+    for _ in range(32):
+        if pid <= 1:
+            return False
+        if is_superwhisper_exe(pid):
+            return True
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return False
+        pid = int(stat.rsplit(")", 1)[1].split()[1])
+    return False
+
+
+def daemon_running():
+    for entry in os.listdir("/proc"):
+        if entry.isdigit() and is_superwhisper_exe(entry):
+            try:
+                arguments = Path(f"/proc/{entry}/cmdline").read_bytes().split(b"\0")
+            except OSError:
+                continue
+            if b"daemon" in arguments:
+                return True
+    return False
+
+
+# --- Recovery records -------------------------------------------------------
+
+class Records:
+    """Which streams we silenced, for a restarted helper: IDs only."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def load(self):
+        try:
+            data = json.loads(self.path.read_text())
+            return data["cookie"], {int(serial) for serial in data["serials"]}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None, set()
+
+    def save(self, cookie, serials):
+        if not serials:
+            self.path.unlink(missing_ok=True)
+            return
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"cookie": cookie, "serials": sorted(serials)}))
+        temporary.replace(self.path)
+
+
+def prop_set(info, name):
+    return any(p.get(name) for p in (info.get("params") or {}).get("Props") or [])
+
+
+# --- Decisions --------------------------------------------------------------
+
+class Guard:
+    """Tracks streams and recording state; decides what to mute and restore.
+
+    `command(node_id, property, value)` starts setting a boolean property and
+    returns an object with poll() and kill(), like Popen.
+    """
+
+    def __init__(self, records, command, belongs=belongs_to_superwhisper,
+                 daemon=daemon_running, warn=log):
+        self.records, self.command, self.belongs = records, command, belongs
+        self.daemon, self.warn = daemon, warn
+        self.cookie, self.owned = records.load()
+        self.saved = set(self.owned)
+        self.active = False       # A dictation is capturing.
+        self.known = False        # The recording state can be trusted now.
+        self.active_since = None  # None once Superwhisper's stream was seen.
+        self.warned = set()
+        self.pending, self.failures, self.retry_at = {}, {}, {}
+        self.disconnected()
+
+    # PipeWire graph
+
+    def disconnected(self):
+        """PipeWire's event stream was lost. Records survive until it returns."""
+        self.synced = False
+        self.nodes, self.clients, self.links, self.identity = {}, {}, {}, {}
+        self.silenced = {}        # serial: (events accounted for, when)
+        for change in self.pending.values():
+            change["process"].kill()
+        self.pending = {}
+
+    def graph_event(self, objects):
+        for item in objects:
+            object_id, info = item.get("id"), item.get("info")
+            kind = item.get("type", "").rsplit(":", 1)[-1]
+            if info is None:
+                for table in (self.nodes, self.clients, self.links):
+                    table.pop(object_id, None)
+                continue
+            props = info.get("props") or {}
+            if kind == "Core":
+                if self.cookie != info["cookie"]:
+                    # A new server: serials recorded under the old one mean nothing.
+                    self.owned = set()
+                self.cookie = info["cookie"]
+            elif kind == "Client":
+                self.clients[object_id] = props.get("pipewire.sec.pid")
+            elif kind == "Link":
+                self.links[object_id] = (info.get("output-node-id"), info.get("input-node-id"))
+            elif kind == "Node" and "object.serial" in props:
+                serial, before = int(props["object.serial"]), self.nodes.get(object_id)
+                events = before["events"] + 1 if before and before["serial"] == serial else 1
+                self.nodes[object_id] = {
+                    "serial": serial, "props": props, "events": events,
+                    "soft": prop_set(info, "softMute"), "hard": prop_set(info, "mute"),
+                }
+        self.synced = True
+
+    def is_microphone(self, object_id):
+        """Whether a capture stream hears, or may be about to hear, a mic."""
+        props = self.nodes[object_id]["props"]
+        # A filter or loopback feeding a virtual mic: its consumers are muted
+        # instead, since Superwhisper may be one of them.
+        if props.get("node.link-group"):
+            return False
+        if str(props.get("stream.capture.sink", "")).lower() in ("true", "1"):
+            return False
+        sources = [self.nodes.get(out) for out, into in self.links.values() if into == object_id]
+        classes = [node["props"].get("media.class", "") if node else "" for node in sources]
+        # Speaker monitors and app-to-app capture. An unlinked stream counts as
+        # a microphone so that it is silent before its first link carries audio.
+        return not classes or not all(
+            c.startswith(("Audio/Sink", "Stream/Output")) for c in classes)
+
+    def owner(self, node):
+        """'self', 'other', or 'ambiguous' (looks like Superwhisper, unproven)."""
+        serial, props = node["serial"], node["props"]
+        if serial in self.identity:
+            return self.identity[serial]
+        # Only the socket's PID is trustworthy. application.process.id is
+        # self-reported, and inside Flatpak it is a sandbox PID.
+        pid = self.clients.get(props.get("client.id"))
+        if pid is not None and self.belongs(int(pid)):
+            result = "self"
+        elif any("superwhisper" in str(props.get(key, "")).lower() for key in
+                 ("node.name", "application.name", "application.process.binary")):
+            result = "ambiguous"
+        else:
+            result = "other"
+        if pid is not None:
+            self.identity[serial] = result
+        return result
+
+    # Recording state
+
+    def status_event(self, state):
+        """A state from Superwhisper's status follower; None if it was lost."""
+        if state == "recording":
+            self.set_active(True)
+        elif state in ("idle", "transcribing"):
+            self.set_active(False)
+        else:
+            if self.known and state not in (None, "stopped"):
+                self.warn(f"unrecognized Superwhisper state {state!r}; keeping current mutes")
+            self.known = False
+            self.check_exit()
+
+    def check_exit(self):
+        """While the state is unknown, only a confirmed exit ends a dictation."""
+        if not self.known and not self.daemon():
+            self.set_active(False)
+
+    def set_active(self, active):
+        if active and not self.active:
+            self.active_since = time.monotonic()
+        self.active, self.known = active, True
+
+    # Reconciliation
+
+    def reconcile(self, now):
+        if not self.synced:
+            return
+        self.settle(now)
+        streams = {i: n for i, n in self.nodes.items()
+                   if n["props"].get("media.class") == CAPTURE}
+        alive = {n["serial"] for n in streams.values()}
+        self.owned &= alive
+        for table in (self.identity, self.failures, self.retry_at, self.silenced):
+            for serial in set(table) - alive:
+                del table[serial]
+        changes, found_self = [], False
+        for object_id, node in streams.items():
+            serial, owner = node["serial"], self.owner(node)
+            found_self |= owner == "self"
+            if self.active and owner == "ambiguous" and serial not in self.warned:
+                self.warned.add(serial)
+                self.warn(f"stream {serial} resembles Superwhisper but could not be verified; left alone")
+            if serial in self.pending or now < self.retry_at.get(serial, 0):
+                continue
+            if node["hard"]:
+                # The user's mute already silences it, whoever wrote last.
+                self.owned.discard(serial)
+                self.silenced.pop(serial, None)
+            elif self.active and owner == "other" and self.is_microphone(object_id):
+                self.owned.add(serial)
+                events, since = self.silenced.get(serial, (None, 0))
+                if events != node["events"] or now - since >= REASSERT_SECONDS:
+                    changes.append((object_id, node, True))
+            elif serial in self.owned and (self.active or self.known):
+                self.silenced.pop(serial, None)
+                if node["soft"]:
+                    changes.append((object_id, node, False))
+                else:
+                    self.owned.discard(serial)
+        # Record first, so a crash between the two cannot strand a mute.
+        self.save()
+        for object_id, node, muted in changes:
+            self.pending[node["serial"]] = {
+                "process": self.command(object_id, "softMute", muted), "muted": muted,
+                "events": node["events"], "deadline": now + CONFIRM_SECONDS}
+        if found_self:
+            self.active_since = None
+        elif self.active and self.active_since is not None and now - self.active_since > 1.5:
+            self.active_since = None
+            self.warn("dictating, but Superwhisper's own capture stream was not identified")
+
+    def settle(self, now):
+        """Finish changes PipeWire has confirmed; schedule retries for the rest.
+
+        One change per stream is in flight at a time, so a quick stop cannot
+        overtake the mute before it.
+        """
+        by_serial = {n["serial"]: (i, n) for i, n in self.nodes.items()}
+        for serial, change in list(self.pending.items()):
+            object_id, node = by_serial.get(serial, (None, None))
+            finished = change["process"].poll() is not None
+            if node is None:
+                change["process"].kill()
+                del self.pending[serial]
+            elif (finished and node["soft"] == change["muted"]
+                  and node["events"] > change["events"]):
+                self.failures.pop(serial, None)
+                del self.pending[serial]
+                if change["muted"]:
+                    # Our write is one event. Any other may have undone it, and
+                    # leaves this count behind, so reconcile() asserts it again.
+                    self.silenced[serial] = (change["events"] + 1, now)
+                elif node["hard"]:
+                    # The user muted it as we were clearing ours.
+                    self.command(object_id, "mute", True)
+            elif now >= change["deadline"]:
+                change["process"].kill()
+                del self.pending[serial]
+                count = self.failures[serial] = self.failures.get(serial, 0) + 1
+                self.retry_at[serial] = now + min(5, 0.25 * 2 ** count)
+                if count == 1:
+                    action = "mute" if change["muted"] else "restore"
+                    self.warn(f"could not {action} stream {serial}; retrying")
+
+    def save(self):
+        if self.owned != self.saved:
+            self.records.save(self.cookie, self.owned)
+            self.saved = set(self.owned)
+
+    def wait(self):
+        """Seconds until reconcile() should run again without a new event."""
+        if self.pending:
+            return 0.005
+        if self.active or self.owned or not self.known:
+            return 0.5
+        return None
+
+
+# --- Processes --------------------------------------------------------------
+
+def set_prop(object_id, name, value):
+    return subprocess.Popen(
+        ["/usr/bin/pw-cli", "set-param", str(object_id), "Props",
+         "{ %s: %s }" % (name, "true" if value else "false")],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+class Follower:
+    """A long-running command read without blocking, restarted with backoff."""
+
+    def __init__(self, argv, selector, on_data, on_lost):
+        self.argv, self.selector = argv, selector
+        self.on_data, self.on_lost = on_data, on_lost
+        self.process, self.delay, self.start_at = None, 0.25, 0
+        self.started = 0
+
+    def ensure(self, now):
+        if self.process or now < self.start_at:
+            return
+        try:
+            self.process = subprocess.Popen(
+                self.argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL)
+        except OSError:
+            self.lost(now)
+            return
+        self.started = now
+        self.selector.register(self.process.stdout, selectors.EVENT_READ, self)
+
+    def read(self, now):
+        data = os.read(self.process.stdout.fileno(), 1 << 18)
+        if data:
+            self.on_data(data)
+        else:
+            self.stop()
+            self.lost(now)
+
+    def lost(self, now):
+        self.delay = 0.25 if now - self.started > 30 else min(10, self.delay * 2)
+        self.start_at = now + self.delay
+        log(f"lost {os.path.basename(self.argv[0])} events; reconnecting")
+        self.on_lost()
+
+    def stop(self):
+        if self.process:
+            self.selector.unregister(self.process.stdout)
+            self.process.terminate()
+            self.process.stdout.close()
+            try:
+                self.process.wait(1)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+            self.process = None
+
+
+class JsonStream:
+    """Splits concatenated JSON documents arriving in arbitrary pieces."""
+
+    def __init__(self, handle):
+        self.handle, self.buffer = handle, b""
+        self.decoder = json.JSONDecoder()
+
+    def reset(self):
+        self.buffer = b""
+
+    def feed(self, data):
+        self.buffer += data
+        if not data.rstrip().endswith((b"]", b"}")):
+            return
+        try:
+            text = self.buffer.decode().lstrip()
+        except UnicodeDecodeError:
+            return
+        while text:
+            try:
+                document, end = self.decoder.raw_decode(text)
+            except ValueError:
+                break
+            self.handle(document)
+            text = text[end:].lstrip()
+        self.buffer = text.encode()
+
+
+def snapshot():
+    output = subprocess.run(["/usr/bin/pw-dump", "--no-colors"], stdout=subprocess.PIPE,
+                            timeout=5, check=True).stdout
+    return json.loads(output)
+
+
+def clear(wanted=None):
+    """Clear softMute on capture streams; returns the serials still silenced."""
+    def silenced():
+        found = {}
+        for item in snapshot():
+            info = item.get("info") or {}
+            props = info.get("props") or {}
+            if props.get("media.class") != CAPTURE:
+                continue
+            serial = int(props["object.serial"])
+            if wanted is not None and serial not in wanted:
+                continue
+            if prop_set(info, "softMute") and not prop_set(info, "mute"):
+                found[serial] = item["id"]
+        return found
+    for _ in range(5):
+        remaining = silenced()
+        if not remaining:
+            break
+        for object_id in remaining.values():
+            process = set_prop(object_id, "softMute", False)
+            try:
+                process.wait(1)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        time.sleep(0.05)
+    return set(silenced())
+
+
+def run():
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    guard = Guard(Records(Path(runtime) / "sw-mic-privacy" / "state.json"), set_prop)
+    selector = selectors.DefaultSelector()
+
+    def status(document):
+        guard.status_event(document.get("class") if isinstance(document, dict) else "malformed")
+
+    states, graph = JsonStream(status), JsonStream(guard.graph_event)
+
+    def status_lost():
+        states.reset()
+        guard.status_event(None)
+
+    def graph_lost():
+        graph.reset()
+        guard.disconnected()
+
+    followers = [
+        Follower(["/usr/bin/pw-dump", "--monitor", "--no-colors"], selector, graph.feed, graph_lost),
+        Follower([SUPERWHISPER, "status", "--bar", "--follow"], selector, states.feed, status_lost),
+    ]
+
+    stopping = []
+    wake_read, wake_write = os.pipe()
+    os.set_blocking(wake_write, False)
+    signal.set_wakeup_fd(wake_write)
+    selector.register(wake_read, selectors.EVENT_READ, None)
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, lambda *_: stopping.append(True))
+
+    next_exit_check = 0
+    log("watching for dictation")
+    while not stopping:
+        now = time.monotonic()
+        for follower in followers:
+            follower.ensure(now)
+        if not guard.known and now >= next_exit_check:
+            guard.check_exit()
+            next_exit_check = now + 0.5
+        guard.reconcile(now)
+        wait = guard.wait()
+        if any(f.process is None for f in followers):
+            wait = 0.25 if wait is None else min(wait, 0.25)
+        for key, _ in selector.select(wait):
+            if key.data is not None:
+                key.data.read(time.monotonic())
+
+    for follower in followers:
+        follower.stop()
+    # Nothing would restore these once we are gone. Let commands in flight
+    # finish first, or a late mute could land after the restore.
+    for change in guard.pending.values():
+        try:
+            change["process"].wait(1)
+        except subprocess.TimeoutExpired:
+            change["process"].kill()
+    if guard.owned:
+        try:
+            guard.owned = clear(guard.owned)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            log("PipeWire is unavailable; kept the recovery record")
+            return
+        guard.save()
+        if guard.owned:
+            log("some streams are still silenced; run: sw-mic-privacy --restore")
+
+
+def main():
+    if sys.argv[1:] == ["--restore"]:
+        remaining = clear()
+        if remaining:
+            sys.exit(f"still silenced: {sorted(remaining)}")
+        print("No capture stream is silenced by softMute.")
+    elif sys.argv[1:]:
+        sys.exit(__doc__.strip())
+    else:
+        run()
+
+
+if __name__ == "__main__":
+    main()

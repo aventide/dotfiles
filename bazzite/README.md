@@ -98,15 +98,16 @@ a graphical pinentry locally rather than the terminal-based default.
 | `apply-keyboard-remap.sh` | Apply keyd, Ghostty bindings, and the GNOME fullscreen shortcut | `--check` |
 | `apply-keyboard-repeat.sh` | Apply the held-key repeat settings | None; applies immediately |
 | `setup-vicinae.sh` | Apply Vicinae preferences and desktop integration | `--check` |
-| `setup-superwhisper.sh` | Install Superwhisper for local dictation; `--key` binds a key | `--check` |
+| `setup-superwhisper.sh` | Install Superwhisper for local dictation; `--key` binds a key, `--mic-privacy` silences other apps' mics while dictating | `--check` |
 
 Scripts resolve their config and package files relative to their own location.
 The Python helper in `scripts/lib/` is called by Vicinae setup.
 
 ## Verification for repo changes
 
-The settings helper has isolated tests that never contact live GNOME,
-systemd, or vault services:
+The Vicinae settings helper and the Superwhisper mic privacy helper have
+isolated tests that never contact live GNOME, systemd, audio, or vault
+services:
 
 ```sh
 /usr/bin/python3 -B -m unittest discover -s bazzite/scripts/tests -v
