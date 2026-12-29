@@ -72,6 +72,31 @@ settings before copying secrets. Automatic paste and snippet expansion may
 require extra input permissions. This script does not grant device groups,
 Linux capabilities, or root privileges to Vicinae.
 
+## Bitwarden unlock
+
+Homebrew's `pinentry` needs a terminal. Vicinae has none, so pressing Enter
+in **Browse Bitwarden Vault** can fail with `Inappropriate ioctl for device`.
+When both `rbw` and `/usr/bin/pinentry-gnome3` are available, setup selects
+the GNOME prompt for a new configuration or the [default `pinentry` setting](https://github.com/doy/rbw#configuration).
+It skips custom prompt commands, symlinked config files and sessions with
+`RBW_PROFILE` set. Check mode previews the change. Applying it can lock
+an open vault and affects all clients of the default rbw profile.
+
+To apply just this setting manually, run the following in a GNOME terminal.
+The second command stops any agent still using the old setting.
+
+```sh
+rbw config set pinentry /usr/bin/pinentry-gnome3
+rbw stop-agent
+```
+
+After [authenticating locally](../README.md#rbw-authentication), open
+**Browse Bitwarden Vault** in Vicinae. With the vault locked, press Enter
+and verify that the GNOME dialog opens and the vault unlocks. This worked
+with Vicinae 0.31.2, rbw 1.15.0, pinentry-gnome3 1.3.3 and GNOME 51.2.
+To restore the default, run `rbw config unset pinentry` and then
+`rbw stop-agent`. A future setup run will select GNOME again.
+
 ## Verification and rollback
 
 ```sh

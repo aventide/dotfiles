@@ -87,8 +87,10 @@ Bitwarden's bot detection. A plain login before registration may fail with
 HTTP 400. Enter the client ID and secret only in the local interactive
 prompts, not shell arguments, repo files, or chat. EU/self-hosted vaults need
 their corresponding API and identity URLs instead of the US defaults.
-The Homebrew dependency supplies pinentry; GUI extensions may require choosing
-a graphical pinentry locally rather than the terminal-based default.
+
+[Vicinae setup](docs/vicinae.md#bitwarden-unlock) selects GNOME's graphical
+password prompt for a fresh or default `rbw` configuration. If you installed
+`rbw` later, rerun the setup or follow the manual steps in that guide.
 
 ## Script entry points
 

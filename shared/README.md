@@ -98,7 +98,7 @@ claude mcp add ticktick --scope user -- "$PWD/shared/scripts/ticktick-mcp.sh"
 
 The server can only start while `rbw` is unlocked. On macOS, run
 `rbw config set pinentry pinentry-mac` so a locked vault prompts with a
-password dialog instead of failing; on Bazzite, choose a graphical pinentry.
+password dialog. On Bazzite, [Vicinae setup selects GNOME pinentry](../bazzite/docs/vicinae.md#bitwarden-unlock).
 If the server shows as failed in `/mcp`, run `rbw unlock` and reconnect.
 Raising `rbw config set lock_timeout` reduces prompts.
 

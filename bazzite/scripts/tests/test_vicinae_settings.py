@@ -98,6 +98,11 @@ class IntegrationTests(unittest.TestCase):
         self.uri_defaults = {"vicinae": "previous-vicinae.desktop", "raycast": "previous-raycast.desktop", "com.raycast": ""}
         self.queries = []
         self.failed_query = False
+        self.rbw_config = self.home / ".config/rbw/config.json"
+        self.rbw_commands = []
+        self.rbw_show_status = 0
+        self.tools = {"rbw": "/usr/bin/rbw", module.GNOME_PINENTRY: module.GNOME_PINENTRY}
+        self.profile = ""
 
         def new(schema):
             return Settings(self.schemas[schema], self.locked)
@@ -112,6 +117,14 @@ class IntegrationTests(unittest.TestCase):
         if check:
             args.append("--check")
         def run_command(command, **kwargs):
+            if command[0] == "rbw":
+                self.rbw_commands.append(command)
+                if command == ["rbw", "config", "show"]:
+                    return SimpleNamespace(returncode=self.rbw_show_status, stdout=self.rbw_config.read_text())
+                self.assertEqual(command, ["rbw", "config", "set", "pinentry", "/usr/bin/pinentry-gnome3"])
+                self.rbw_config.parent.mkdir(exist_ok=True)
+                self.rbw_config.write_text(json.dumps({"pinentry": command[-1]}))
+                return SimpleNamespace(returncode=0)
             if command[:3] == ["xdg-mime", "query", "default"]:
                 # Queries must happen before new desktop entries are registered.
                 self.assertFalse((self.home / ".local/share/applications/vicinae-url-handler.desktop").exists())
@@ -122,11 +135,57 @@ class IntegrationTests(unittest.TestCase):
             return SimpleNamespace(returncode=1)
 
         with patch.object(module, "Gio", self.fake_gio), patch.object(module.Path, "home", return_value=self.home), \
-             patch.dict(os.environ, {"GSETTINGS_BACKEND": "dconf", "XDG_CONFIG_HOME": str(self.home / ".config"),
+             patch.object(module.shutil, "which", side_effect=self.tools.get), \
+             patch.dict(os.environ, {"GSETTINGS_BACKEND": "dconf", "RBW_PROFILE": self.profile, "XDG_CONFIG_HOME": str(self.home / ".config"),
                                     "XDG_DATA_HOME": str(self.home / ".local/share"), "XDG_STATE_HOME": str(self.home / ".local/state")}), \
              patch("sys.argv", args), patch.object(module.subprocess, "run", side_effect=run_command), \
              contextlib.redirect_stdout(io.StringIO()):
             module.main()
+
+    def test_rbw_fresh_install_check_apply_and_rerun(self):
+        self.run_setup(check=True)
+        self.assertEqual(self.rbw_commands, [])
+        self.assertFalse(self.rbw_config.exists())
+        self.run_setup()
+        self.run_setup()
+        self.assertEqual(self.rbw_commands, [
+            ["rbw", "config", "set", "pinentry", "/usr/bin/pinentry-gnome3"],
+            ["rbw", "config", "show"],
+        ])
+
+    def test_rbw_only_replaces_default_on_apply(self):
+        self.rbw_config.parent.mkdir()
+        for prompt in ("custom-pinentry", "pinentry"):
+            self.rbw_config.write_text(json.dumps({"pinentry": prompt}))
+            self.run_setup(check=True)
+            self.assertEqual(self.rbw_commands[-1], ["rbw", "config", "show"])
+            self.run_setup()
+            expected = module.GNOME_PINENTRY if prompt == "pinentry" else prompt
+            self.assertEqual(json.loads(self.rbw_config.read_text())["pinentry"], expected)
+
+    def test_rbw_optional_dependencies(self):
+        for tool in list(self.tools):
+            with patch.dict(self.tools, {tool: None}):
+                self.run_setup()
+                self.assertEqual(self.rbw_commands, [])
+
+    def test_rbw_failed_config_read_preserves_file(self):
+        self.rbw_config.parent.mkdir()
+        self.rbw_config.write_text("{invalid")
+        self.rbw_show_status = 1
+        self.run_setup()
+        self.assertEqual(self.rbw_commands, [["rbw", "config", "show"]])
+        self.assertEqual(self.rbw_config.read_text(), "{invalid")
+
+    def test_rbw_named_profile_and_linked_config_untouched(self):
+        self.profile = "work"
+        self.run_setup()
+        self.assertEqual(self.rbw_commands, [])
+        self.profile = ""
+        self.rbw_config.parent.mkdir()
+        self.rbw_config.symlink_to(self.source)
+        self.run_setup()
+        self.assertEqual(self.rbw_commands, [])
 
     def test_check_has_no_file_or_setting_writes(self):
         before = json.dumps(self.schemas)

@@ -15,6 +15,7 @@ MEDIA = "org.gnome.settings-daemon.plugins.media-keys"
 CUSTOM = MEDIA + ".custom-keybinding"
 SHORTCUT_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/vicinae/"
 URI_SCHEMES = ("vicinae", "raycast", "com.raycast")
+GNOME_PINENTRY = "/usr/bin/pinentry-gnome3"
 
 
 def read_jsonc(text):
@@ -122,6 +123,28 @@ def systemd_quoted(value, executable=False):
     return '"' + value + '"'
 
 
+def rbw_needs_pinentry(config_home):
+    """Vicinae has no terminal for Homebrew's default pinentry."""
+    if not shutil.which("rbw") or not shutil.which(GNOME_PINENTRY):
+        print("Skipping Bitwarden prompt setup. Both rbw and pinentry-gnome3 are required.")
+        return False
+    config = config_home / "rbw/config.json"
+    if os.environ.get("RBW_PROFILE") or config.is_symlink():
+        print("Leaving the selected rbw profile or linked configuration unchanged.")
+        return False
+    # On a fresh install, config show fails until the first config set.
+    if config.exists():
+        result = subprocess.run(["rbw", "config", "show"], capture_output=True, text=True)
+        if result.returncode:
+            print("Skipping Bitwarden prompt setup because rbw could not read its configuration.")
+            return False
+        if json.loads(result.stdout).get("pinentry") != "pinentry":
+            print("Keeping the configured rbw pinentry.")
+            return False
+    print(f"Setup will set rbw pinentry to {GNOME_PINENTRY}. This can lock an open vault.")
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("preferences", type=Path)
@@ -187,6 +210,7 @@ def main():
     print(f"Vicinae: {binary}; font: Adwaita Sans 11; shortcut: <Control>space")
     for action, binding in preferences.get("keybinds", {}).items():
         print(f"  {action}: {binding}")
+    set_pinentry = rbw_needs_pinentry(config_home)
     if args.check:
         print("Preferences parse successfully; unrelated settings and shortcuts will be retained.")
         return
@@ -216,6 +240,8 @@ def main():
     }
     for key, value in current.items():
         before.setdefault(key, value)
+    if set_pinentry:
+        subprocess.run(["rbw", "config", "set", "pinentry", GNOME_PINENTRY], check=True)
     # User-only snapshot: never copied into the repository.
     write_file(snapshot, json.dumps(before, indent=2) + "\n", backup=False)
     write_file(config, config_text)
